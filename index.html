@@ -398,7 +398,8 @@ const CONFIG = {
   SUPABASE_ANON_KEY: "",     // chave pública (anon / publishable)
   TABELA: "fundadoras",
   LINK_GRUPO: "",            // link de convite do grupo; vazio = "a gente te chama no WhatsApp"
-  EMAIL: "labjyp@gmail.com", // recebe um e-mail a cada inscrição (FormSubmit)
+  WEB3FORMS_KEY: "b3905c2a-0f2e-4f35-ab55-17c06637c97d",      // chave do web3forms.com (manda e-mail a cada inscrição)
+  EMAIL: "labjyp@gmail.com", // reserva, se não houver chave do Web3Forms (FormSubmit)
   ESTREIA: "2027-01-05T00:00:00-03:00",
   VAGAS: "",                 // ex.: "São 30 vagas de fundadora." (deixe vazio até decidir)
   CONDICAO: ""               // ex.: "Preço de fundadora travado." (deixe vazio até decidir)
@@ -488,6 +489,10 @@ wpp.addEventListener('input', () => {
 
 // envio
 const form = $('form'), btn = $('enviar');
+function comPrazo(url, opts, ms = 12000) {
+  const c = new AbortController(); const t = setTimeout(() => c.abort(), ms);
+  return fetch(url, { ...opts, signal: c.signal }).finally(() => clearTimeout(t));
+}
 function erro(id, on) { $(id).classList.toggle('tem-erro', on); const i = $(id).querySelector('input[type=text],input[type=tel]'); if (i) i.classList.toggle('erro', on); }
 function radio(n) { const r = form.querySelector(`input[name="${n}"]:checked`); return r ? r.value : ''; }
 
@@ -507,28 +512,34 @@ form.addEventListener('submit', async e => {
   try {
     const envios = [];
     if (CONFIG.SUPABASE_URL && CONFIG.SUPABASE_ANON_KEY) {
-      envios.push(fetch(`${CONFIG.SUPABASE_URL}/rest/v1/${CONFIG.TABELA}`, {
+      envios.push(comPrazo(`${CONFIG.SUPABASE_URL}/rest/v1/${CONFIG.TABELA}`, {
         method: 'POST',
         headers: { 'apikey': CONFIG.SUPABASE_ANON_KEY, 'Authorization': `Bearer ${CONFIG.SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
         body: JSON.stringify(dados)
       }).then(r => { if (!r.ok && r.status !== 409) throw new Error('banco'); }));
     }
-    if (CONFIG.EMAIL) {
-      const rot = { sim: 'Sim, já atende', comecando: 'Está começando', nao: 'Ainda não' };
-      envios.push(fetch(`https://formsubmit.co/ajax/${CONFIG.EMAIL}`, {
+    const rot = { sim: 'Sim, já atende', comecando: 'Está começando', nao: 'Ainda não' };
+    const campos = {
+      Nome: nome,
+      WhatsApp: wpp.value,
+      'Chamar no WhatsApp': `https://wa.me/55${tel}`,
+      'Atende cronograma': rot[atende] || atende,
+      'Clientes por mês': clientes,
+      'Veio de': origem,
+      'Aceitou mensagens': 'Sim'
+    };
+    const assunto = `Nova fundadora: ${nome} (${clientes} clientes/mês)`;
+    if (CONFIG.WEB3FORMS_KEY) {
+      envios.push(comPrazo('https://api.web3forms.com/submit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({
-          _subject: `Nova fundadora: ${nome} (${clientes} clientes/mês)`,
-          _template: 'table', _captcha: 'false',
-          Nome: nome,
-          WhatsApp: wpp.value,
-          'Chamar no WhatsApp': `https://wa.me/55${tel}`,
-          'Atende cronograma': rot[atende] || atende,
-          'Clientes por mês': clientes,
-          'Veio de': origem,
-          'Aceitou mensagens': 'Sim'
-        })
+        body: JSON.stringify({ access_key: CONFIG.WEB3FORMS_KEY, subject: assunto, from_name: 'Fio Certo · Lista de fundadoras', ...campos })
+      }).then(r => r.json()).then(j => { if (!j.success) throw new Error('email'); }));
+    } else if (CONFIG.EMAIL) {
+      envios.push(comPrazo(`https://formsubmit.co/ajax/${CONFIG.EMAIL}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ _subject: assunto, _template: 'table', _captcha: 'false', ...campos })
       }).then(r => { if (!r.ok) throw new Error('email'); }));
     }
     if (!envios.length) {
